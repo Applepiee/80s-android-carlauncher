@@ -40,12 +40,14 @@ class FakeCallReceiver : BroadcastReceiver() {
             .setCategory(Notification.CATEGORY_CALL)
             .setOngoing(true)
             .setContentTitle("SARAH")
+        // Same wording as WhatsApp's call notifications.
         when (stage) {
-            "ringing" -> b.setContentText("Incoming call").addAction(action("Answer", "active")).addAction(action("Decline", "end"))
-            "nobuttons" -> b.setContentText("Incoming call")
-            "calling" -> b.setContentText("Calling…").addAction(action("Hang up", "end"))
-            else -> b.setContentText("+32 470 12 34 56").addAction(action("Hang up", "end"))
+            "ringing" -> b.setContentText("Incoming voice call").addAction(action("Decline", "end")).addAction(action("Answer", "active"))
+            "nobuttons" -> b.setContentText("Incoming voice call")
+            "calling" -> b.setContentText("Ringing…").addAction(action("Hang up", "end"))
+            else -> b.setContentText("Ongoing voice call").addAction(action("Hang up", "end"))
         }
+        // No content intent: OPEN WHATSAPP then falls back to WhatsApp (or the PHONE key's app).
         val n = b.build()
         // Post it for real, and also hand it straight to PhoneCalls: some phones block this app's
         // notifications, and the listener path itself is covered by CallParserTest.

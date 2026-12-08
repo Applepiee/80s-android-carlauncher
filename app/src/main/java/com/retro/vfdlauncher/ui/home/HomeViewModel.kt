@@ -21,7 +21,7 @@ import com.retro.vfdlauncher.data.netradio.RadioStation
 import com.retro.vfdlauncher.data.phone.Favorite
 import com.retro.vfdlauncher.data.phone.PhoneCalls
 import com.retro.vfdlauncher.data.phone.PhoneRepository
-import com.retro.vfdlauncher.data.phone.RecentCall
+import com.retro.vfdlauncher.data.phone.WhatsAppContact
 import com.retro.vfdlauncher.data.update.UpdateState
 import com.retro.vfdlauncher.ui.picker.LauncherStatus
 import com.retro.vfdlauncher.data.update.Updater
@@ -231,11 +231,13 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     private val _phoneOpen = MutableStateFlow(false)
     val phoneOpen: StateFlow<Boolean> = _phoneOpen.asStateFlow()
 
-    private val _recents = MutableStateFlow<List<RecentCall>?>(null)
-    val recents: StateFlow<List<RecentCall>?> = _recents.asStateFlow()
+    /** WhatsApp contacts saved on the unit, for the favourite editor; null while loading. */
+    private val _whatsAppContacts = MutableStateFlow<List<WhatsAppContact>?>(null)
+    val whatsAppContacts: StateFlow<List<WhatsAppContact>?> = _whatsAppContacts.asStateFlow()
 
-    private val _recentsNote = MutableStateFlow<String?>(null)
-    val recentsNote: StateFlow<String?> = _recentsNote.asStateFlow()
+    /** Why that list is empty (no contacts access / WhatsApp missing / no WhatsApp contacts yet). */
+    private val _contactsNote = MutableStateFlow<String?>(null)
+    val contactsNote: StateFlow<String?> = _contactsNote.asStateFlow()
 
     /** Favourite key being edited, or null. */
     private val _favoriteEditor = MutableStateFlow<Int?>(null)
@@ -243,16 +245,16 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
 
     fun togglePhone() {
         _phoneOpen.value = !_phoneOpen.value
-        if (_phoneOpen.value) loadRecents()
     }
 
-    fun loadRecents() {
+    fun loadContacts() {
         viewModelScope.launch {
-            val list = phoneRepo.recentCalls()
-            _recents.value = list
-            _recentsNote.value = when {
-                !phoneRepo.canReadCallLog() -> "ALLOW CALL LOG ACCESS TO SEE RECENT CALLS"
-                list.isEmpty() -> "NO CALLS IN ANDROID'S CALL LOG · USE KEYPAD & CONTACTS"
+            val list = phoneRepo.whatsAppContacts()
+            _whatsAppContacts.value = list
+            _contactsNote.value = when {
+                !phoneRepo.canReadContacts() -> "ALLOW CONTACTS ACCESS TO PICK A WHATSAPP CONTACT."
+                phoneRepo.whatsAppPackage() == null -> "WHATSAPP IS NOT INSTALLED ON THIS UNIT."
+                list.isEmpty() -> "NO WHATSAPP CONTACTS YET: ADD THEM IN THE UNIT'S CONTACTS APP."
                 else -> null
             }
         }
@@ -260,6 +262,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
 
     fun editFavorite(i: Int) {
         _favoriteEditor.value = i
+        loadContacts()
     }
 
     fun closeFavoriteEditor() {

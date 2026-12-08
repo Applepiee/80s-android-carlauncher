@@ -55,6 +55,16 @@ nothing beyond AndroidX, so it is ready right after the unit wakes from sleep.
     app drawer.
     The picker can also show hidden system activities, which is where head units often keep the Android Auto app.
   - **APPS** opens the app drawer. Long-press an app there to pin it to the favourites row at the top.
+- **PHONE (WhatsApp).** The head unit only has a data SIM, so calls go through WhatsApp.
+  - The PHONE key swaps the media section for six large favourite keys. Tap one for a WhatsApp voice call to
+    that contact; hold it to edit it. An empty key says ADD.
+  - The editor lists the contacts saved on the unit that have WhatsApp, 12 per page. Pick one and tap SAVE. New
+    contacts are added in the unit's Contacts app; WhatsApp then links them.
+  - There is no recent-calls list: WhatsApp doesn't share its call history.
+  - **OPEN WHATSAPP** opens WhatsApp. Long-press PHONE to choose another app for it.
+  - During a call, the call bar replaces the bottom row, using WhatsApp's own notification buttons: ANSWER,
+    HANG UP and OPEN WHATSAPP (its call screen). If the notification has no buttons, only OPEN WHATSAPP shows.
+  - WhatsApp has to be signed in on the head unit itself.
 - **Volume and clock.** Volume is a 20-segment media-volume bar that follows the unit's knob. The clock follows
   the 12/24-hour setting.
 
@@ -106,6 +116,7 @@ actions. This is the tool for finding out what a head unit's radio app exposes.
 | Location (coarse) | Local weather. Falls back to a fixed location (Brussels) without it |
 | Display over other apps | The scanlines and the night dim layer over other apps |
 | Microphone (`RECORD_AUDIO`) | Android requires it for the audio `Visualizer`; no audio is recorded |
+| Contacts (`READ_CONTACTS`) | Find the WhatsApp contacts saved on the unit, to call them from a favourite key |
 | Query all packages | Find the radio, Android Auto and camera apps, including hidden ones |
 
 On first launch, tap the big display ("TAP TO ALLOW MEDIA ACCESS") to grant notification access.

@@ -111,14 +111,10 @@ data class HomeState(
     val night: Boolean = false,
     /** RADIO = internet radio (canvas "Internet radio"); null = the head unit's radio app. */
     val net: NetRadioUi? = null,
-    /** PHONE selected: recent calls + favourites replace the media section. */
+    /** PHONE selected: the WhatsApp favourite keys replace the media section. */
     val phoneOpen: Boolean = false,
-    /** Current call (from the phone app's call notification), or null. */
+    /** Current call (from WhatsApp's call notification), or null. */
     val call: com.retro.vfdlauncher.data.phone.CallInfo? = null,
-    /** Latest calls from the call log; null while loading. */
-    val recents: List<com.retro.vfdlauncher.data.phone.RecentCall>? = null,
-    /** Why the recent-calls list is empty (no permission / phone app doesn't share its log). */
-    val recentsNote: String? = null,
     val favorites: List<com.retro.vfdlauncher.data.phone.Favorite?> = List(6) { null },
 )
 
@@ -157,14 +153,18 @@ class HomeActions(
     val onNight: () -> Unit = {},
     val onPhone: () -> Unit = {},
     val net: NetRadioActions = NetRadioActions(),
-    /** Hold PHONE: choose the phone app (KEYPAD & CONTACTS / OPEN PHONE). */
+    /** Hold PHONE: choose the calling app (WhatsApp by default) for OPEN WHATSAPP. */
     val onPhoneLongPress: () -> Unit = {},
-    val onDial: (String) -> Unit = {},
+    /** Tap a favourite key: WhatsApp voice call to that contact. */
     val onFavorite: (Int) -> Unit = {},
+    /** Hold a favourite key (or tap an empty one): edit it. */
     val onFavoriteEdit: (Int) -> Unit = {},
     val onAnswer: () -> Unit = {},
     val onHangUp: () -> Unit = {},
+    /** OPEN WHATSAPP on the PHONE panel. */
     val onOpenPhone: () -> Unit = {},
+    /** OPEN WHATSAPP on the call bar: the app's own call screen. */
+    val onOpenCallApp: () -> Unit = {},
 )
 
 const val DESIGN_W = 1280f
@@ -208,9 +208,8 @@ fun HomeScreen(state: HomeState, actions: HomeActions) {
             )
             TopBar(state, actions, Modifier.offset(40.dp, 24.dp).size(1200.dp, 68.dp))
             if (state.phoneOpen) {
-                // Canvas "PHONE selected": recent calls, favourites, back / keypad.
-                RecentCallsPanel(state.recents, state.recentsNote, actions.onDial, Modifier.offset(40.dp, 108.dp).size(780.dp, 300.dp))
-                FavoritesRow(state.favorites, actions.onFavorite, actions.onFavoriteEdit, Modifier.offset(40.dp, 428.dp).size(780.dp, 156.dp))
+                // Canvas "PHONE selected": WhatsApp favourites, back / OPEN WHATSAPP.
+                WhatsAppFavoritesPanel(state.favorites, actions.onFavorite, actions.onFavoriteEdit, Modifier.offset(40.dp, 108.dp).size(780.dp, 476.dp))
                 PhoneBottomRow(
                     if (state.source == Source.RADIO) "BACK TO RADIO" else "BACK TO MUSIC",
                     actions.onPhone, actions.onOpenPhone,
@@ -239,7 +238,7 @@ fun HomeScreen(state: HomeState, actions: HomeActions) {
             }
             // During a call the call bar replaces the small control row (canvas: Call-Ringing/-Active/-Fallback).
             state.call?.let { c ->
-                CallBar(c, actions.onAnswer, actions.onHangUp, actions.onOpenPhone, Modifier.offset(40.dp, 604.dp).size(780.dp, 84.dp))
+                CallBar(c, actions.onAnswer, actions.onHangUp, actions.onOpenCallApp, Modifier.offset(40.dp, 604.dp).size(780.dp, 84.dp))
             }
             val turn = state.nextTurn
             if (turn != null) {

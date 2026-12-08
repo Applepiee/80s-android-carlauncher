@@ -13,7 +13,7 @@ import java.util.Locale
 enum class CallStage {
     /** Incoming, with ANSWER / HANG UP buttons from the notification. */
     RINGING,
-    /** Incoming, but the notification has no buttons: OPEN PHONE to answer there. */
+    /** Incoming, but the notification has no buttons: OPEN WHATSAPP to answer there. */
     RINGING_NO_BUTTONS,
     /** Dialling out. */
     CALLING,
@@ -30,7 +30,12 @@ data class CallInfo(
     val connectedAt: Long? = null,
     val answer: PendingIntent? = null,
     val hangUp: PendingIntent? = null,
-)
+    /** Tapping the notification: opens the call screen of the app that posted it (WhatsApp). */
+    val open: PendingIntent? = null,
+) {
+    /** "WHATSAPP" for WhatsApp calls, "PHONE" for a Bluetooth phone or dialler. */
+    val appWord: String get() = CallParser.appWord(packageName)
+}
 
 /** One notification action, reduced to what the parser needs. */
 data class ActionInfo(val title: String)
@@ -39,7 +44,9 @@ data class ActionInfo(val title: String)
 object CallParser {
     private val answerWords = listOf("answer", "accept", "pick up", "beantwoord", "opnemen", "aannemen", "accepteren", "répondre", "annehmen", "接听")
     private val hangUpWords = listOf("hang up", "end call", "end", "decline", "reject", "dismiss", "ophangen", "weigeren", "beëindig", "afwijzen", "raccrocher", "auflegen", "ablehnen", "挂断", "拒绝")
-    private val incomingWords = listOf("incoming", "inkomend", "ringing", "entrant", "eingehend", "来电")
+    private val incomingWords = listOf("incoming", "inkomend", "entrant", "eingehend", "来电")
+    /** "Ringing…" is incoming on a phone, but outgoing on WhatsApp (the other side is ringing). */
+    private val ringingWords = listOf("ringing", "gaat over", "sonne", "klingelt")
     private val callingWords = listOf("calling", "dialing", "dialling", "outgoing", "bellen", "uitgaand", "appel en cours", "wählen")
     private val numberRegex = Regex("""^[+\d][\d\s().\-/]{5,}$""")
     private val phoneishPackage = Regex("""(?i)(bluetooth|btphone|bt\.phone|\.bt|dialer|incallui|telecom|phone|telefoon|hands?free|bt_)""")
@@ -48,28 +55,37 @@ object CallParser {
     fun answerIndex(actions: List<ActionInfo>) = actions.indexOfFirst { a -> answerWords.any { it in a.title.lowercase(Locale.ROOT) } }
     fun hangUpIndex(actions: List<ActionInfo>) = actions.indexOfFirst { a -> hangUpWords.any { it in a.title.lowercase(Locale.ROOT) } }
 
-    /** Whether a notification looks like a phone call (category CALL, or an ongoing one from a phone/Bluetooth app). */
+    /** "PHONE" for a Bluetooth phone or dialler app; "WHATSAPP" otherwise (the head unit only has a data SIM). */
+    fun appWord(packageName: String): String =
+        if ("whatsapp" !in packageName.lowercase(Locale.ROOT) && phoneishPackage.containsMatchIn(packageName)) "PHONE" else "WHATSAPP"
+
+    /** Whether a notification looks like a call (category CALL, or an ongoing one from WhatsApp or a phone/Bluetooth app). */
     fun isCall(category: String?, packageName: String, ongoing: Boolean, actions: List<ActionInfo>): Boolean {
         if (category == Notification.CATEGORY_CALL) return true
-        return ongoing && phoneishPackage.containsMatchIn(packageName) && (answerIndex(actions) >= 0 || hangUpIndex(actions) >= 0)
+        val callApp = phoneishPackage.containsMatchIn(packageName) || "whatsapp" in packageName.lowercase(Locale.ROOT)
+        return ongoing && callApp && (answerIndex(actions) >= 0 || hangUpIndex(actions) >= 0)
     }
 
     /**
      * Stage, display name and number from a call notification's title/text and its buttons.
-     * Typical: title "Sarah" (or "+32 470 …"), text "Incoming call" / "Ongoing call" / "+32 470 …".
+     * Typical: title "Sarah" (or "+32 470 …"), text "Incoming voice call" / "Ongoing voice call" /
+     * "Calling…" / "Ringing…" / "+32 470 …".
      */
     fun read(title: String?, text: String?, actions: List<ActionInfo>): Triple<CallStage, String, String?> {
         val all = listOfNotNull(title, text).joinToString(" ").lowercase(Locale.ROOT)
         val canAnswer = answerIndex(actions) >= 0
+        val canHangUp = hangUpIndex(actions) >= 0
         val stage = when {
             canAnswer -> CallStage.RINGING
             callingWords.any { it in all } -> CallStage.CALLING
             incomingWords.any { it in all } -> CallStage.RINGING_NO_BUTTONS
+            ringingWords.any { it in all } -> if (canHangUp) CallStage.CALLING else CallStage.RINGING_NO_BUTTONS
             else -> CallStage.ACTIVE
         }
         val fields = listOfNotNull(title, text).map { it.trim() }.filter { it.isNotEmpty() }
         val number = fields.firstOrNull { numberRegex.matches(it) }
-        val statusish = incomingWords + callingWords + listOf("ongoing", "call", "oproep", "gesprek", "anruf", "appel")
+        val statusish = incomingWords + ringingWords + callingWords +
+            listOf("ongoing", "call", "oproep", "gesprek", "anruf", "appel", "whatsapp", "voice", "video", "spraak")
         val name = fields.firstOrNull { f -> f != number && statusish.none { it in f.lowercase(Locale.ROOT) } }
             ?: number ?: "UNKNOWN"
         return Triple(stage, name, number?.takeIf { it != name })
@@ -77,8 +93,8 @@ object CallParser {
 }
 
 /**
- * The current phone call, read from the call notification of ATOTO's Bluetooth phone app (or a
- * phone's dialer). Fed by the notification listener; a process-wide singleton like the next turn.
+ * The current call, read from WhatsApp's call notification (or a Bluetooth phone app's). Fed by
+ * the notification listener; a process-wide singleton like the next turn.
  */
 object PhoneCalls {
     private val _call = MutableStateFlow<CallInfo?>(null)
@@ -110,7 +126,7 @@ object PhoneCalls {
             else -> SystemClock.elapsedRealtime()
         }
         key = sbn.key
-        _call.value = CallInfo(stage, name, number, sbn.packageName, connectedAt, answer, hangUp)
+        _call.value = CallInfo(stage, name, number, sbn.packageName, connectedAt, answer, hangUp, n.contentIntent ?: n.fullScreenIntent)
     }
 
     fun onRemoved(sbn: StatusBarNotification) {

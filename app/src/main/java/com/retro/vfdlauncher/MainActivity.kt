@@ -71,26 +71,49 @@ class MainActivity : ComponentActivity() {
             if (!vm.status.value.isDefaultHome) safeStart(Intent(Settings.ACTION_HOME_SETTINGS))
         }
 
-    /** PHONE: ask for call-log (recent calls) and call (favourites) access the first time it opens. */
-    private val phonePermissions =
-        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { vm.loadRecents() }
+    /**
+     * PHONE: ask for contacts access the first time it opens. It finds the WhatsApp contacts saved
+     * on the unit, which is how a favourite key starts a WhatsApp voice call.
+     */
+    private val contactsPermission =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { vm.loadContacts() }
 
-    private fun openPhone() {
-        vm.togglePhone()
-        if (vm.phoneOpen.value) {
-            val missing = listOf(Manifest.permission.READ_CALL_LOG, Manifest.permission.CALL_PHONE)
-                .filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
-            val prefs = getSharedPreferences("home", MODE_PRIVATE)
-            if (missing.isNotEmpty() && !prefs.getBoolean("phoneAsked", false)) {
-                prefs.edit().putBoolean("phoneAsked", true).apply()
-                phonePermissions.launch(missing.toTypedArray())
+    private fun askContacts(force: Boolean) {
+        val p = Manifest.permission.READ_CONTACTS
+        if (checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED) return
+        val prefs = getSharedPreferences("home", MODE_PRIVATE)
+        when {
+            !prefs.getBoolean("contactsAsked", false) || shouldShowRequestPermissionRationale(p) -> {
+                prefs.edit().putBoolean("contactsAsked", true).apply()
+                contactsPermission.launch(p)
             }
+            // Refused for good: Android's app page.
+            force -> safeStart(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
         }
     }
 
-    /** Press the call notification's own button; without one, open the phone app instead. */
+    private fun openPhone() {
+        vm.togglePhone()
+        if (vm.phoneOpen.value) askContacts(force = false)
+    }
+
+    /** Favourite key: WhatsApp voice call; without WhatsApp, the calling app the PHONE key is set to. */
+    private suspend fun callFavorite(f: com.retro.vfdlauncher.data.phone.Favorite) {
+        val intent = vm.phoneRepo.callIntent(f)
+        if (intent == null || !safeStart(intent)) launchSlot(Slot.PHONE)
+    }
+
+    /** OPEN WHATSAPP: the app picked with a long press on PHONE, else WhatsApp itself. */
+    private suspend fun openCallingApp() {
+        if (vm.appRepo.assigned(Slot.PHONE) == null) {
+            vm.phoneRepo.openWhatsAppIntent()?.let { if (launchApp(it, crt = false)) return }
+        }
+        launchSlot(Slot.PHONE)
+    }
+
+    /** Press the call notification's own button; without one, open the calling app instead. */
     private fun callButton(intent: android.app.PendingIntent?) {
-        if (!PhoneCalls.press(intent)) lifecycleScope.launch { launchSlot(Slot.PHONE) }
+        if (!PhoneCalls.press(intent)) lifecycleScope.launch { openCallingApp() }
     }
 
     /** Settings > LOCATION > GRANT: ask again, or Android's app page once it was refused for good. */
@@ -154,8 +177,8 @@ class MainActivity : ComponentActivity() {
             val phoneOpen by vm.phoneOpen.collectAsStateWithLifecycle()
             val netUi by vm.netUi.collectAsStateWithLifecycle()
             val call by vm.call.collectAsStateWithLifecycle()
-            val recents by vm.recents.collectAsStateWithLifecycle()
-            val recentsNote by vm.recentsNote.collectAsStateWithLifecycle()
+            val waContacts by vm.whatsAppContacts.collectAsStateWithLifecycle()
+            val contactsNote by vm.contactsNote.collectAsStateWithLifecycle()
             val favoriteContacts by vm.favoriteContacts.collectAsStateWithLifecycle()
             val favoriteEditor by vm.favoriteEditor.collectAsStateWithLifecycle()
             val status by vm.status.collectAsStateWithLifecycle()
@@ -217,12 +240,12 @@ class MainActivity : ComponentActivity() {
                     onPickStation = vm::pickStation,
                 ),
                 onPhoneLongPress = { vm.openPicker(Slot.PHONE) },
-                onDial = { number -> safeStart(vm.phoneRepo.callIntent(number)) },
-                onFavorite = { i -> favoriteContacts.getOrNull(i)?.let { safeStart(vm.phoneRepo.callIntent(it.number)) } },
+                onFavorite = { i -> favoriteContacts.getOrNull(i)?.let { f -> scope.launch { callFavorite(f) } } },
                 onFavoriteEdit = vm::editFavorite,
                 onAnswer = { callButton(call?.answer) },
                 onHangUp = { callButton(call?.hangUp) },
-                onOpenPhone = { scope.launch { launchSlot(Slot.PHONE) } },
+                onOpenPhone = { scope.launch { openCallingApp() } },
+                onOpenCallApp = { callButton(call?.open) },
             )
 
             CompositionLocalProvider(LocalSpectrumLevels provides vm.spectrum.levels) { Box {
@@ -236,8 +259,6 @@ class MainActivity : ComponentActivity() {
                         phoneOpen = phoneOpen,
                         net = netUi,
                         call = call,
-                        recents = recents,
-                        recentsNote = recentsNote,
                         favorites = favoriteContacts,
                     ),
                     actions,
@@ -278,7 +299,10 @@ class MainActivity : ComponentActivity() {
                                 FavoriteEditor(
                                     index = i,
                                     current = favoriteContacts.getOrNull(i),
-                                    recents = recents.orEmpty(),
+                                    favorites = favoriteContacts,
+                                    contacts = waContacts,
+                                    note = contactsNote,
+                                    onAllowContacts = { askContacts(force = true) },
                                     onSave = { vm.saveFavorite(i, it) },
                                     onClear = { vm.saveFavorite(i, null) },
                                     onDismiss = vm::closeFavoriteEditor,

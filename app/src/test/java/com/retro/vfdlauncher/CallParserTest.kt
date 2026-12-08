@@ -47,6 +47,59 @@ class CallParserTest {
     }
 
     @Test
+    fun whatsAppIncomingVoiceCall() {
+        val actions = acts("Decline", "Answer")
+        val (stage, name, number) = CallParser.read("Sarah", "Incoming voice call", actions)
+        assertEquals(CallStage.RINGING, stage)
+        assertEquals("Sarah", name)
+        assertNull(number)
+    }
+
+    @Test
+    fun whatsAppDutchIncoming() {
+        val actions = acts("Weigeren", "Beantwoorden")
+        val (stage, name, _) = CallParser.read("Mama", "Inkomend spraakgesprek", actions)
+        assertEquals(CallStage.RINGING, stage)
+        assertEquals("Mama", name)
+        assertEquals(0, CallParser.hangUpIndex(actions))
+    }
+
+    @Test
+    fun whatsAppOutgoingRingingIsStillCalling() {
+        // On WhatsApp "Ringing…" means the other side is ringing: still our outgoing call.
+        val (stage, name, _) = CallParser.read("Jan", "Ringing…", acts("Hang up"))
+        assertEquals(CallStage.CALLING, stage)
+        assertEquals("Jan", name)
+        assertEquals(CallStage.CALLING, CallParser.read("Jan", "Gaat over…", acts("Ophangen")).first)
+    }
+
+    @Test
+    fun whatsAppOngoingCall() {
+        val (stage, name, _) = CallParser.read("Garage", "Ongoing voice call", acts("Hang up"))
+        assertEquals(CallStage.ACTIVE, stage)
+        assertEquals("Garage", name)
+    }
+
+    @Test
+    fun ringingWithoutAnyButtonIsIncoming() {
+        assertEquals(CallStage.RINGING_NO_BUTTONS, CallParser.read("Sarah", "Ringing", emptyList()).first)
+    }
+
+    @Test
+    fun appWordForTheCallBar() {
+        assertEquals("WHATSAPP", CallParser.appWord("com.whatsapp"))
+        assertEquals("WHATSAPP", CallParser.appWord("com.whatsapp.w4b"))
+        assertEquals("PHONE", CallParser.appWord("com.atoto.btphone"))
+        assertEquals("PHONE", CallParser.appWord("com.android.dialer"))
+    }
+
+    @Test
+    fun recognisesOngoingWhatsAppCallsWithoutCategory() {
+        assertTrue(CallParser.isCall(null, "com.whatsapp", ongoing = true, actions = acts("Hang up")))
+        assertFalse(CallParser.isCall(null, "com.whatsapp", ongoing = false, actions = acts("Reply", "Mark as read")))
+    }
+
+    @Test
     fun recognisesCallNotifications() {
         assertTrue(CallParser.isCall("call", "com.anything", ongoing = false, actions = emptyList()))
         assertTrue(CallParser.isCall(null, "com.atoto.btphone", ongoing = true, actions = acts("Answer")))
