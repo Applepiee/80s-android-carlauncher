@@ -19,14 +19,18 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -34,13 +38,17 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.retro.vfdlauncher.data.phone.CallInfo
+import com.retro.vfdlauncher.data.phone.CallKind
 import com.retro.vfdlauncher.data.phone.CallStage
 import com.retro.vfdlauncher.data.phone.Favorite
+import com.retro.vfdlauncher.data.phone.PhoneContact
+import com.retro.vfdlauncher.data.phone.RecentCall
 import com.retro.vfdlauncher.ui.theme.Vfd
 import com.retro.vfdlauncher.ui.theme.VfdIcons
 import com.retro.vfdlauncher.ui.theme.glow
@@ -53,109 +61,256 @@ private val Edge = Vfd.Teal.copy(alpha = 0.7f)
 
 // ---------------------------------------------------------------- PHONE panel (canvas: Call-Phone)
 
+/** What the top part of the PHONE panel lists. */
+internal enum class PhoneList { RECENT, CONTACTS }
+
+private const val CONTACTS_PER_PAGE = 8
+
 /**
- * WHATSAPP FAVORITES in place of the media section: six large keys, 3 × 2. The head unit only has
- * a data SIM, so a tap starts a WhatsApp voice call; hold a key to edit it. WhatsApp shares no
- * call history, so there is no recent-calls list. Empty keys say ADD and open the editor.
+ * In place of the media display: RECENT CALLS (4 rows, missed in red, outgoing in amber) or the
+ * phone's CONTACTS (2 × 4 per page), both shared by the phone over Bluetooth. Tap a row to call.
  */
 @Composable
-internal fun WhatsAppFavoritesPanel(favorites: List<Favorite?>, onCall: (Int) -> Unit, onEdit: (Int) -> Unit, modifier: Modifier) {
+internal fun PhoneListPanel(
+    recents: List<RecentCall>?,
+    recentsNote: String?,
+    contacts: List<PhoneContact>?,
+    contactsNote: String?,
+    onDial: (String) -> Unit,
+    modifier: Modifier,
+) {
+    var list by rememberSaveable { mutableStateOf(PhoneList.RECENT) }
+    var page by rememberSaveable { mutableIntStateOf(0) }
+    val all = contacts.orEmpty()
+    val pages = maxOf(1, (all.size + CONTACTS_PER_PAGE - 1) / CONTACTS_PER_PAGE)
+    if (page >= pages) page = pages - 1
     Column(
         modifier
             .vfdPanel()
-            .padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 20.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+            .padding(horizontal = 20.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Row(
             Modifier
                 .fillMaxWidth()
-                .height(30.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
+                .height(44.dp),
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            BasicText("WHATSAPP FAVORITES", style = glow(Vfd.Teal, 22.sp, 4.sp, blur = 6f))
-            BasicText("TAP = CALL · HOLD = EDIT", style = glow(Vfd.Amber, 18.sp, 2.sp, blur = 6f))
+            ListTab("RECENT CALLS", list == PhoneList.RECENT) { list = PhoneList.RECENT }
+            ListTab("CONTACTS", list == PhoneList.CONTACTS) { list = PhoneList.CONTACTS }
+            Box(Modifier.weight(1f))
+            if (list == PhoneList.CONTACTS && all.size > CONTACTS_PER_PAGE) {
+                PageKey(VfdIcons.ChevronLeft, "previous contacts", page > 0) { page-- }
+                BasicText(
+                    "${page + 1}/$pages",
+                    Modifier.width(64.dp),
+                    style = glow(Vfd.Teal, 18.sp, 2.sp, blur = 0f).copy(textAlign = TextAlign.Center),
+                )
+                PageKey(VfdIcons.ChevronRight, "more contacts", page < pages - 1) { page++ }
+            } else {
+                BasicText("TAP TO CALL", style = glow(Vfd.Amber, 18.sp, 2.sp, blur = 6f))
+            }
         }
-        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            for (row in 0 until 2) {
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .weight(1f),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    for (col in 0 until 3) {
-                        val i = row * 3 + col
-                        FavoriteKey(i, favorites.getOrNull(i), { onCall(i) }, { onEdit(i) }, Modifier.weight(1f).fillMaxHeight())
+        when (list) {
+            PhoneList.RECENT ->
+                if (recents.isNullOrEmpty()) {
+                    EmptyNote(recentsNote ?: "NO RECENT CALLS")
+                } else {
+                    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        recents.take(4).forEach { r -> RecentRow(r, onDial, Modifier.weight(1f)) }
+                        repeat(4 - recents.size.coerceAtMost(4)) { Box(Modifier.weight(1f)) }
                     }
                 }
-            }
-        }
-    }
-}
-
-@Composable
-private fun FavoriteKey(index: Int, f: Favorite?, onCall: () -> Unit, onEdit: () -> Unit, modifier: Modifier) {
-    val slot = "F${index + 1}"
-    if (f == null) {
-        // Dashed in the canvas; a thin dim border reads the same on the VFD glass.
-        VfdButton(
-            modifier,
-            border = Vfd.Teal.copy(alpha = 0.45f),
-            shape = RoundedCornerShape(12.dp),
-            onClickLabel = "Favorite $slot is empty: pick a contact",
-            onLongClick = onEdit,
-            onClick = onEdit,
-        ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Box(
-                    Modifier
-                        .size(64.dp)
-                        .border(2.dp, Vfd.Teal.copy(alpha = 0.6f), CircleShape),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    BasicText("+", style = glow(Vfd.Teal.copy(alpha = 0.8f), 30.sp, blur = 0f, family = Vfd.Orbitron, weight = FontWeight.Bold))
+            PhoneList.CONTACTS ->
+                if (all.isEmpty()) {
+                    EmptyNote(contactsNote ?: if (contacts == null) "LOOKING FOR CONTACTS…" else "NO CONTACTS")
+                } else {
+                    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        for (row in 0 until 4) {
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .weight(1f),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                for (col in 0 until 2) {
+                                    val c = all.getOrNull(page * CONTACTS_PER_PAGE + row * 2 + col)
+                                    Box(
+                                        Modifier
+                                            .weight(1f)
+                                            .fillMaxHeight(),
+                                    ) { if (c != null) ContactRow(c, onDial) }
+                                }
+                            }
+                        }
+                    }
                 }
-                BasicText("ADD", style = glow(Vfd.Teal.copy(alpha = 0.8f), 24.sp, 3.sp, blur = 0f))
-                BasicText("$slot · PICK A CONTACT", style = glow(Vfd.Amber, 15.sp, 2.sp, blur = 0f), maxLines = 1)
-            }
-        }
-        return
-    }
-    val name = f.name.uppercase().ifBlank { f.number }
-    VfdButton(
-        modifier,
-        border = Vfd.Teal.copy(alpha = 0.6f),
-        shape = RoundedCornerShape(12.dp),
-        onClickLabel = "WhatsApp call to $name",
-        onLongClick = onEdit,
-        onClick = onCall,
-    ) {
-        Column(
-            Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Box(
-                Modifier
-                    .size(64.dp)
-                    .border(2.dp, Vfd.Amber, CircleShape),
-                contentAlignment = Alignment.Center,
-            ) {
-                BasicText(name.take(1), style = glow(Vfd.Amber, 28.sp, blur = 8f, family = Vfd.Orbitron, weight = FontWeight.Bold))
-            }
-            BasicText(name, style = glow(Vfd.Teal, 28.sp, 2.sp, blur = 8f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (f.number != name) {
-                BasicText(f.number, style = glow(Vfd.Teal.copy(alpha = 0.75f), 16.sp, 1.sp, blur = 0f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            BasicText("$slot · WHATSAPP CALL", style = glow(Vfd.Amber, 15.sp, 2.sp, blur = 0f), maxLines = 1)
         }
     }
 }
 
-/** BACK TO MUSIC / RADIO and OPEN WHATSAPP. */
 @Composable
-internal fun PhoneBottomRow(mediaWord: String, onBack: () -> Unit, onOpenWhatsApp: () -> Unit, modifier: Modifier) {
+private fun ListTab(word: String, on: Boolean, onClick: () -> Unit) {
+    VfdButton(
+        Modifier.height(44.dp),
+        border = if (on) Vfd.Teal else Vfd.Teal.copy(alpha = 0.45f),
+        fill = if (on) Vfd.Teal else Color.Transparent,
+        shape = RoundedCornerShape(8.dp),
+        onClickLabel = "show ${word.lowercase()}",
+        onClick = onClick,
+    ) {
+        BasicText(
+            word,
+            Modifier.padding(horizontal = 16.dp),
+            style = glow(if (on) Vfd.Panel else Vfd.Teal, 18.sp, 3.sp, blur = 0f),
+        )
+    }
+}
+
+@Composable
+private fun PageKey(icon: ImageVector, label: String, enabled: Boolean, onClick: () -> Unit) {
+    VfdButton(
+        Modifier
+            .size(56.dp, 44.dp)
+            .alpha(if (enabled) 1f else 0.35f),
+        border = Vfd.Teal.copy(alpha = 0.6f),
+        shape = RoundedCornerShape(8.dp),
+        onClickLabel = label,
+        onClick = { if (enabled) onClick() },
+    ) {
+        GlowIcon(icon, Vfd.Teal, 22.dp, glow = false)
+    }
+}
+
+@Composable
+private fun EmptyNote(text: String) {
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        BasicText(
+            text,
+            Modifier.padding(horizontal = 20.dp),
+            style = glow(Vfd.Teal.copy(alpha = 0.7f), 18.sp, 2.sp, blur = 0f).copy(textAlign = TextAlign.Center, lineHeight = 26.sp),
+        )
+    }
+}
+
+@Composable
+private fun RecentRow(r: RecentCall, onDial: (String) -> Unit, modifier: Modifier) {
+    val color = when (r.kind) {
+        CallKind.MISSED -> CallRed
+        CallKind.OUTGOING -> Vfd.Amber
+        CallKind.INCOMING -> Vfd.Teal
+    }
+    VfdButton(
+        modifier.fillMaxWidth(),
+        border = Vfd.Teal.copy(alpha = 0.35f),
+        borderWidth = 1.dp,
+        shape = RoundedCornerShape(8.dp),
+        onClickLabel = "Call ${r.name}",
+        onClick = { onDial(r.number) },
+    ) {
+        Row(
+            Modifier
+                .fillMaxSize()
+                .padding(horizontal = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            GlowIcon(if (r.kind == CallKind.OUTGOING) VfdIcons.CallOut else VfdIcons.CallIn, color, 26.dp, glow = false)
+            BasicText(
+                r.name,
+                Modifier.weight(1f),
+                style = glow(if (r.kind == CallKind.MISSED) CallRed else Vfd.Teal, 28.sp, 2.sp, blur = 6f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (r.number != r.name) BasicText(r.number, style = glow(Vfd.Teal, 18.sp, 1.sp, blur = 0f), maxLines = 1)
+            BasicText(
+                r.whenLabel,
+                Modifier.width(120.dp),
+                style = glow(color, 18.sp, 1.sp, blur = 0f).copy(textAlign = TextAlign.End),
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ContactRow(c: PhoneContact, onDial: (String) -> Unit) {
+    VfdButton(
+        Modifier.fillMaxSize(),
+        border = Vfd.Teal.copy(alpha = 0.35f),
+        borderWidth = 1.dp,
+        shape = RoundedCornerShape(8.dp),
+        onClickLabel = "Call ${c.name}",
+        onClick = { onDial(c.number) },
+    ) {
+        Row(
+            Modifier
+                .fillMaxSize()
+                .padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            BasicText(
+                c.name.uppercase(),
+                Modifier.weight(1f),
+                style = glow(Vfd.Teal, 22.sp, 1.sp, blur = 4f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            BasicText(c.number, style = glow(Vfd.Teal.copy(alpha = 0.75f), 16.sp, blur = 0f), maxLines = 1)
+        }
+    }
+}
+
+/** Six favourite keys with an amber initial ring; empty keys say ADD (hold any key to edit). */
+@Composable
+internal fun FavoritesRow(favorites: List<Favorite?>, onCall: (Int) -> Unit, onEdit: (Int) -> Unit, modifier: Modifier) {
+    Row(modifier, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        favorites.take(6).forEachIndexed { i, f ->
+            val ring = if (f != null) Vfd.Amber else Vfd.Teal.copy(alpha = 0.6f)
+            VfdButton(
+                Modifier
+                    .weight(1f)
+                    .fillMaxHeight(),
+                border = if (f != null) Vfd.Teal.copy(alpha = 0.6f) else Vfd.Teal.copy(alpha = 0.3f),
+                shape = RoundedCornerShape(12.dp),
+                onClickLabel = if (f != null) "Call favorite ${f.name}" else "Add a favorite contact",
+                onLongClick = { onEdit(i) },
+                onClick = { if (f != null) onCall(i) else onEdit(i) },
+            ) {
+                Column(
+                    Modifier.padding(horizontal = 4.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Box(
+                        Modifier
+                            .size(56.dp)
+                            .border(2.dp, ring, CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        BasicText(
+                            f?.name?.take(1)?.uppercase() ?: "+",
+                            style = glow(ring, 24.sp, blur = 8f, family = Vfd.Orbitron, weight = FontWeight.Bold),
+                        )
+                    }
+                    BasicText(
+                        f?.name?.uppercase()?.ifBlank { null } ?: if (f != null) f.number else "ADD",
+                        style = glow(if (f != null) Vfd.Teal else Vfd.Teal.copy(alpha = 0.75f), 18.sp, 1.sp, blur = 0f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** BACK TO MUSIC / RADIO and KEYPAD & CONTACTS (the head unit's Bluetooth phone app). */
+@Composable
+internal fun PhoneBottomRow(mediaWord: String, onBack: () -> Unit, onKeypad: () -> Unit, modifier: Modifier) {
     Row(modifier, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         VfdButton(
             Modifier
@@ -176,12 +331,12 @@ internal fun PhoneBottomRow(mediaWord: String, onBack: () -> Unit, onOpenWhatsAp
                 .fillMaxHeight(),
             border = Vfd.Amber,
             fill = Vfd.Amber.copy(alpha = 0.08f),
-            onClickLabel = "Open WhatsApp",
-            onClick = onOpenWhatsApp,
+            onClickLabel = "Open the phone app",
+            onClick = onKeypad,
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 GlowIcon(VfdIcons.OpenApp, Vfd.Amber, 28.dp, glow = false)
-                BasicText("OPEN WHATSAPP", style = glow(Vfd.Amber, 20.sp, 3.sp, blur = 4f))
+                BasicText("KEYPAD & CONTACTS", style = glow(Vfd.Amber, 20.sp, 3.sp, blur = 4f))
             }
         }
     }
@@ -190,10 +345,10 @@ internal fun PhoneBottomRow(mediaWord: String, onBack: () -> Unit, onOpenWhatsAp
 // ---------------------------------------------------------------- call bar (canvas: Call-Ringing / -Active / -Fallback)
 
 /**
- * Replaces the small control row during a call, from WhatsApp's call notification.
- * Ringing: HANG UP, OPEN WHATSAPP, ANSWER (the notification's own buttons). In call / calling:
- * OPEN WHATSAPP + HANG UP. Ringing without buttons: OPEN WHATSAPP to answer there.
- * A Bluetooth phone's call says PHONE instead of WHATSAPP.
+ * Replaces the small control row during a call, from the call notification of the Bluetooth phone
+ * app (or WhatsApp). Ringing: HANG UP, OPEN PHONE, ANSWER (the notification's own buttons). In call
+ * / calling: OPEN PHONE + HANG UP. Ringing without buttons: OPEN PHONE to answer there.
+ * A WhatsApp call says WHATSAPP instead of PHONE.
  */
 @Composable
 internal fun CallBar(call: CallInfo, onAnswer: () -> Unit, onHangUp: () -> Unit, onOpenApp: () -> Unit, modifier: Modifier) {

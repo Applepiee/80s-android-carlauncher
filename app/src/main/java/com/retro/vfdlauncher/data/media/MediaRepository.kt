@@ -178,6 +178,12 @@ class MediaRepository(
         return true
     }
 
+    /**
+     * Start the app that last played, even if it has no session since a full boot: Android routes a
+     * PLAY media key to the last media app (auto-resume after the car is switched on).
+     */
+    fun playLast() = sendMediaKey(KeyEvent.KEYCODE_MEDIA_PLAY)
+
     /** Pause every playing session except [pkg] (internet radio starting). */
     fun pauseOthers(pkg: String) {
         controllers.filter { it.packageName != pkg && it.playbackState?.state == PlaybackState.STATE_PLAYING }

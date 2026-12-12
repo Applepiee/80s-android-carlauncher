@@ -1,9 +1,14 @@
 package com.retro.vfdlauncher.ui.home
 
 import android.app.Application
+import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.os.SystemClock
+import com.retro.vfdlauncher.data.media.ResumeKeeper
+import com.retro.vfdlauncher.data.media.ResumeRule
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.retro.vfdlauncher.data.apps.AppEntry
@@ -21,7 +26,8 @@ import com.retro.vfdlauncher.data.netradio.RadioStation
 import com.retro.vfdlauncher.data.phone.Favorite
 import com.retro.vfdlauncher.data.phone.PhoneCalls
 import com.retro.vfdlauncher.data.phone.PhoneRepository
-import com.retro.vfdlauncher.data.phone.WhatsAppContact
+import com.retro.vfdlauncher.data.phone.PhoneContact
+import com.retro.vfdlauncher.data.phone.RecentCall
 import com.retro.vfdlauncher.data.update.UpdateState
 import com.retro.vfdlauncher.ui.picker.LauncherStatus
 import com.retro.vfdlauncher.data.update.Updater
@@ -45,6 +51,12 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 enum class Source { RADIO, MUSIC }
+
+/** Resume on start: let the unit, its Bluetooth and data connection settle before playing. */
+private const val RESUME_DELAY_MS = 4_000L
+private const val HEARTBEAT_MS = 20_000L
+/** A fresh process this soon after the unit booted is the launcher starting with the car. */
+private const val BOOT_WINDOW_MS = 10 * 60_000L
 
 data class PickerState(val slot: Slot, val showHidden: Boolean, val entries: List<AppEntry>?)
 
@@ -233,11 +245,18 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     private val _phoneOpen = MutableStateFlow(false)
     val phoneOpen: StateFlow<Boolean> = _phoneOpen.asStateFlow()
 
-    /** WhatsApp contacts saved on the unit, for the favourite editor; null while loading. */
-    private val _whatsAppContacts = MutableStateFlow<List<WhatsAppContact>?>(null)
-    val whatsAppContacts: StateFlow<List<WhatsAppContact>?> = _whatsAppContacts.asStateFlow()
+    /** Latest calls, synced from the phone into Android's call log; null while loading. */
+    private val _recents = MutableStateFlow<List<RecentCall>?>(null)
+    val recents: StateFlow<List<RecentCall>?> = _recents.asStateFlow()
 
-    /** Why that list is empty (no contacts access / WhatsApp missing / no WhatsApp contacts yet). */
+    private val _recentsNote = MutableStateFlow<String?>(null)
+    val recentsNote: StateFlow<String?> = _recentsNote.asStateFlow()
+
+    /** The phone's contacts, shared over Bluetooth; null while loading. */
+    private val _contacts = MutableStateFlow<List<PhoneContact>?>(null)
+    val contacts: StateFlow<List<PhoneContact>?> = _contacts.asStateFlow()
+
+    /** Why that list is empty. */
     private val _contactsNote = MutableStateFlow<String?>(null)
     val contactsNote: StateFlow<String?> = _contactsNote.asStateFlow()
 
@@ -247,16 +266,24 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
 
     fun togglePhone() {
         _phoneOpen.value = !_phoneOpen.value
+        if (_phoneOpen.value) loadPhone()
     }
 
-    fun loadContacts() {
+    /** Recent calls and contacts, as the phone shared them over Bluetooth. */
+    fun loadPhone() {
         viewModelScope.launch {
-            val list = phoneRepo.whatsAppContacts()
-            _whatsAppContacts.value = list
+            val calls = phoneRepo.recentCalls()
+            _recents.value = calls
+            _recentsNote.value = when {
+                !phoneRepo.canReadCallLog() -> "ALLOW CALL LOG ACCESS TO SEE RECENT CALLS"
+                calls.isEmpty() -> "NO CALLS SHARED BY THE PHONE YET · USE KEYPAD & CONTACTS"
+                else -> null
+            }
+            val list = phoneRepo.contacts()
+            _contacts.value = list
             _contactsNote.value = when {
-                !phoneRepo.canReadContacts() -> "ALLOW CONTACTS ACCESS TO PICK A WHATSAPP CONTACT."
-                phoneRepo.whatsAppPackage() == null -> "WHATSAPP IS NOT INSTALLED ON THIS UNIT."
-                list.isEmpty() -> "NO WHATSAPP CONTACTS YET: ADD THEM IN THE UNIT'S CONTACTS APP."
+                !phoneRepo.canReadContacts() -> "ALLOW CONTACTS ACCESS TO SEE THE PHONE'S CONTACTS"
+                list.isEmpty() -> "NO CONTACTS SHARED YET.\nON THE PHONE, ALLOW CONTACT SHARING FOR THE HEAD UNIT'S BLUETOOTH."
                 else -> null
             }
         }
@@ -264,7 +291,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
 
     fun editFavorite(i: Int) {
         _favoriteEditor.value = i
-        loadContacts()
+        loadPhone()
     }
 
     fun closeFavoriteEditor() {
@@ -276,8 +303,97 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         _favoriteEditor.value = null
     }
 
+    // ---- Resume the last media when the car is switched back on ----
+    private val resume = ResumeKeeper(app)
+
+    private fun radioOn(r: NowPlaying?, n: NetRadioUi?) =
+        if (n != null) n.state.status == NetStatus.PLAYING || n.state.status == NetStatus.BUFFERING else r?.isPlaying == true
+
+    /** The source playing right now, or null. */
+    private fun playingSource(): Source? = when {
+        radioOn(radio.value, netUi.value) -> Source.RADIO
+        music.value?.isPlaying == true -> Source.MUSIC
+        else -> null
+    }
+
+    /** ATOTO's sleep turns the screen off with the ignition and on again when the car starts. */
+    private val screenReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            when (intent.action) {
+                Intent.ACTION_SCREEN_OFF -> {
+                    playingSource()?.let { resume.markPlaying(it.name) }
+                    resume.markScreenOff()
+                }
+                Intent.ACTION_SCREEN_ON, Intent.ACTION_USER_PRESENT ->
+                    resume.takeScreenOff()?.let { onWake(it, "screen on") }
+            }
+        }
+    }
+
+    /**
+     * The car was switched on again after being off since [offAt]. If something was playing then,
+     * start the same source again once the unit has settled, unless something already plays.
+     */
+    private fun onWake(offAt: Long, how: String) {
+        if (!resume.claimWake(offAt)) return
+        val src = resume.lastSource?.let { runCatching { Source.valueOf(it) }.getOrNull() }
+        if (src == null || !ResumeRule.wasPlayingAtOff(resume.lastPlayingAt, offAt)) {
+            resume.report("$how: nothing was playing when switched off")
+            return
+        }
+        viewModelScope.launch {
+            delay(RESUME_DELAY_MS)
+            playingSource()?.let {
+                resume.report("$how: $it was already playing")
+                return@launch
+            }
+            setSource(src)
+            val what = if (src == Source.RADIO && netOn()) {
+                if (NetRadio.state.value.station == null) {
+                    "no internet station to resume"
+                } else {
+                    mediaRepo.pauseOthers(ownPkg)
+                    NetRadio.resume(getApplication())
+                    "internet radio"
+                }
+            } else {
+                val np = if (src == Source.RADIO) radio.value else music.value
+                if (np != null && mediaRepo.playOnly(np.packageName)) {
+                    np.packageName
+                } else {
+                    // No session since a full boot: Android sends PLAY to the last media app.
+                    mediaRepo.playLast()
+                    "PLAY key to the last media app"
+                }
+            }
+            resume.report("$how: resumed $src ($what)")
+        }
+    }
+
     init {
         NetRadio.load(app)
+        // Resume on start: heartbeat (a gap means the unit slept), screen on/off, and a fresh boot.
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_USER_PRESENT)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            app.registerReceiver(screenReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            app.registerReceiver(screenReceiver, filter)
+        }
+        viewModelScope.launch {
+            val lastBeat = resume.lastBeat
+            if (SystemClock.elapsedRealtime() < BOOT_WINDOW_MS && ResumeRule.slept(lastBeat, System.currentTimeMillis())) {
+                onWake(lastBeat, "boot")
+            }
+            while (isActive) {
+                resume.beat()?.let { onWake(it, "wake") }
+                playingSource()?.let { resume.markPlaying(it.name) }
+                delay(HEARTBEAT_MS)
+            }
+        }
         // Night mode: new sunrise/sunset with every forecast, and a re-check every minute.
         viewModelScope.launch {
             weather.collect { w -> if (w != null) NightMode.setSun(getApplication(), w.sun, w.utcOffsetSeconds) }
@@ -291,13 +407,14 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         refreshSourcePackages()
         // Follow the audio: when a source starts playing elsewhere (steering wheel, app), switch to it.
         viewModelScope.launch {
-            fun radioOn(r: NowPlaying?, n: NetRadioUi?) =
-                if (n != null) n.state.status == NetStatus.PLAYING || n.state.status == NetStatus.BUFFERING else r?.isPlaying == true
             var radioWasPlaying = radioOn(radio.value, netUi.value)
             var musicWasPlaying = music.value?.isPlaying == true
             combine(radio, music, netUi) { r, m, n -> radioOn(r, n) to (m?.isPlaying == true) }.collect { (r, m) ->
                 if (r && !radioWasPlaying) setSource(Source.RADIO)
                 else if (m && !musicWasPlaying) setSource(Source.MUSIC)
+                // Remember the last moment each source played (also the moment it stopped).
+                if (r || radioWasPlaying) resume.markPlaying(Source.RADIO.name)
+                if (m || musicWasPlaying) resume.markPlaying(Source.MUSIC.name)
                 radioWasPlaying = r
                 musicWasPlaying = m
             }
@@ -363,6 +480,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     override fun onCleared() {
+        runCatching { getApplication<Application>().unregisterReceiver(screenReceiver) }
         spectrum.stop()
         volumeRepo.stop()
         eqKeeper.stop()
@@ -569,7 +687,13 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---- Inspector ----
     fun openInspector() {
-        _inspector.value = (if (kernel.isPresent()) eqKeeper.describe() + "\n" else "") + mediaRepo.describeSessions()
+        val base = (if (kernel.isPresent()) eqKeeper.describe() + "\n" else "") + mediaRepo.describeSessions()
+        _inspector.value = base
+        // Then add what the Bluetooth phone app shares, and how auto-resume last went.
+        viewModelScope.launch {
+            val extra = "\n" + phoneRepo.describe() + "\n" + resume.describe()
+            if (_inspector.value == base) _inspector.value = base + extra
+        }
     }
 
     fun closeInspector() {

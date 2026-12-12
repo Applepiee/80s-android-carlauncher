@@ -106,13 +106,19 @@ private val sampleFavorites = listOf(
     com.retro.vfdlauncher.data.phone.Favorite("DAD", "+32 477 44 55 66"),
     null,
 )
+private val sampleRecents = listOf(
+    com.retro.vfdlauncher.data.phone.RecentCall("SARAH", "+32 470 12 34 56", com.retro.vfdlauncher.data.phone.CallKind.INCOMING, "09:41"),
+    com.retro.vfdlauncher.data.phone.RecentCall("MOM", "+32 475 98 76 54", com.retro.vfdlauncher.data.phone.CallKind.MISSED, "YESTERDAY"),
+    com.retro.vfdlauncher.data.phone.RecentCall("GARAGE", "+32 3 123 45 67", com.retro.vfdlauncher.data.phone.CallKind.OUTGOING, "YESTERDAY"),
+    com.retro.vfdlauncher.data.phone.RecentCall("JAN", "+32 486 11 22 33", com.retro.vfdlauncher.data.phone.CallKind.INCOMING, "FRI"),
+)
 private fun ringing(stage: com.retro.vfdlauncher.data.phone.CallStage) =
-    com.retro.vfdlauncher.data.phone.CallInfo(stage, "SARAH", "+32 470 12 34 56", "com.whatsapp", connectedAt = if (stage == com.retro.vfdlauncher.data.phone.CallStage.ACTIVE) 0L else null)
+    com.retro.vfdlauncher.data.phone.CallInfo(stage, "SARAH", "+32 470 12 34 56", "com.nwd.android.phone", connectedAt = if (stage == com.retro.vfdlauncher.data.phone.CallStage.ACTIVE) 0L else null)
 
 @Preview(name = "Phone · PHONE selected", widthDp = 1280, heightDp = 720)
 @Composable
 private fun PhonePanelPreview() = HomeScreen(
-    state(Source.MUSIC, nav = true).copy(phoneOpen = true, favorites = sampleFavorites),
+    state(Source.MUSIC, nav = true).copy(phoneOpen = true, recents = sampleRecents, favorites = sampleFavorites),
     noActions,
 )
 

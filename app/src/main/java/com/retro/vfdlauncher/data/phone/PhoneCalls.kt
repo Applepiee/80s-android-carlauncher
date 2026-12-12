@@ -33,7 +33,7 @@ data class CallInfo(
     /** Tapping the notification: opens the call screen of the app that posted it (WhatsApp). */
     val open: PendingIntent? = null,
 ) {
-    /** "WHATSAPP" for WhatsApp calls, "PHONE" for a Bluetooth phone or dialler. */
+    /** "PHONE" for the Bluetooth phone, "WHATSAPP" for a WhatsApp call. */
     val appWord: String get() = CallParser.appWord(packageName)
 }
 
@@ -55,9 +55,9 @@ object CallParser {
     fun answerIndex(actions: List<ActionInfo>) = actions.indexOfFirst { a -> answerWords.any { it in a.title.lowercase(Locale.ROOT) } }
     fun hangUpIndex(actions: List<ActionInfo>) = actions.indexOfFirst { a -> hangUpWords.any { it in a.title.lowercase(Locale.ROOT) } }
 
-    /** "PHONE" for a Bluetooth phone or dialler app; "WHATSAPP" otherwise (the head unit only has a data SIM). */
+    /** "WHATSAPP" for a WhatsApp call, "PHONE" for the Bluetooth phone (and anything else). */
     fun appWord(packageName: String): String =
-        if ("whatsapp" !in packageName.lowercase(Locale.ROOT) && phoneishPackage.containsMatchIn(packageName)) "PHONE" else "WHATSAPP"
+        if ("whatsapp" in packageName.lowercase(Locale.ROOT)) "WHATSAPP" else "PHONE"
 
     /** Whether a notification looks like a call (category CALL, or an ongoing one from WhatsApp or a phone/Bluetooth app). */
     fun isCall(category: String?, packageName: String, ongoing: Boolean, actions: List<ActionInfo>): Boolean {

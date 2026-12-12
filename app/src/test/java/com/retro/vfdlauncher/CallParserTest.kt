@@ -89,8 +89,10 @@ class CallParserTest {
     fun appWordForTheCallBar() {
         assertEquals("WHATSAPP", CallParser.appWord("com.whatsapp"))
         assertEquals("WHATSAPP", CallParser.appWord("com.whatsapp.w4b"))
+        assertEquals("PHONE", CallParser.appWord("com.nwd.android.phone"))
         assertEquals("PHONE", CallParser.appWord("com.atoto.btphone"))
         assertEquals("PHONE", CallParser.appWord("com.android.dialer"))
+        assertTrue(CallParser.isCall(null, "com.nwd.android.phone", ongoing = true, actions = acts("Answer")))
     }
 
     @Test

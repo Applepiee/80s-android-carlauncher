@@ -29,14 +29,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.retro.vfdlauncher.data.phone.Favorite
-import com.retro.vfdlauncher.data.phone.WhatsApp
-import com.retro.vfdlauncher.data.phone.WhatsAppContact
+import com.retro.vfdlauncher.data.phone.PhoneContact
+import com.retro.vfdlauncher.data.phone.PhoneNumbers
 import com.retro.vfdlauncher.ui.home.GlowIcon
 import com.retro.vfdlauncher.ui.home.VfdButton
 import com.retro.vfdlauncher.ui.theme.Vfd
@@ -47,17 +50,17 @@ private const val NAME_MAX = 10
 private const val PER_PAGE = 12
 
 /**
- * Set up one favourite key on the PHONE panel (canvas "Favorite editor"): pick one of the WhatsApp
- * contacts saved on the head unit, 12 per page, with a live preview of the key. Contacts already on
- * another key show "ON F1". No typing, so no keyboard.
+ * Set up one favourite key on the PHONE panel (canvas "Favorite editor"): pick one of the phone's
+ * contacts (shared over Bluetooth), 12 per page, with a live preview of the key. Contacts already
+ * on another key show "ON F1". When the phone shares no contacts, type a name and number instead.
  */
 @Composable
 fun FavoriteEditor(
     index: Int,
     current: Favorite?,
     favorites: List<Favorite?>,
-    /** WhatsApp contacts on the unit; null while loading. */
-    contacts: List<WhatsAppContact>?,
+    /** The phone's contacts; null while loading. */
+    contacts: List<PhoneContact>?,
     /** Why [contacts] is empty, or null. */
     note: String?,
     onAllowContacts: () -> Unit,
@@ -69,29 +72,37 @@ fun FavoriteEditor(
     val list = contacts.orEmpty()
     // Start on the current contact, if it is in the list.
     var picked by remember(index, list) {
-        mutableIntStateOf(current?.let { c -> list.indexOfFirst { WhatsApp.sameNumber(it.number, c.number) } } ?: -1)
+        mutableIntStateOf(current?.let { c -> list.indexOfFirst { PhoneNumbers.same(it.number, c.number) } } ?: -1)
     }
     var page by remember(index, list) { mutableIntStateOf(if (picked >= 0) picked / PER_PAGE else 0) }
     var error by remember(index) { mutableStateOf<String?>(null) }
+    var name by remember(index) { mutableStateOf(current?.name.orEmpty().uppercase().take(NAME_MAX)) }
+    var number by remember(index) { mutableStateOf(current?.number.orEmpty()) }
+    val clipboard = LocalClipboardManager.current
     val pages = maxOf(1, (list.size + PER_PAGE - 1) / PER_PAGE)
     val pick = list.getOrNull(picked)
-    val previewName = (pick?.name ?: current?.name)?.uppercase()?.take(NAME_MAX)?.ifBlank { null }
+    val previewName = (if (list.isEmpty()) name.trim() else pick?.name ?: current?.name)?.uppercase()?.take(NAME_MAX)?.ifBlank { null }
 
-    fun keyOf(c: WhatsAppContact): String? =
-        favorites.withIndex().firstOrNull { (i, f) -> i != index && f != null && WhatsApp.sameNumber(f.number, c.number) }
+    fun keyOf(c: PhoneContact): String? =
+        favorites.withIndex().firstOrNull { (i, f) -> i != index && f != null && PhoneNumbers.same(f.number, c.number) }
             ?.let { "F${it.index + 1}" }
 
     fun save() {
+        if (list.isEmpty()) {
+            if (number.count { it.isDigit() } < 3) { error = "TYPE A PHONE NUMBER FIRST."; return }
+            onSave(Favorite(name.trim().uppercase().ifEmpty { number.trim() }.take(NAME_MAX), number.trim()))
+            return
+        }
         val c = pick ?: run { error = "PICK A CONTACT FIRST."; return }
         onSave(Favorite(c.name.uppercase().take(NAME_MAX), c.number))
     }
 
     val hint = when {
         error != null -> error!! to Vfd.Amber
-        contacts == null -> "LOOKING FOR WHATSAPP CONTACTS…" to Vfd.Teal.copy(alpha = 0.75f)
-        note != null -> note to Vfd.Amber
-        pick != null -> "$slot WILL MAKE A WHATSAPP CALL TO ${pick.name.uppercase()}. TAP SAVE." to Vfd.Teal
-        else -> "TAP A CONTACT. ONLY CONTACTS THAT HAVE WHATSAPP ARE LISTED." to Vfd.Teal.copy(alpha = 0.75f)
+        contacts == null -> "LOOKING FOR THE PHONE'S CONTACTS…" to Vfd.Teal.copy(alpha = 0.75f)
+        note != null -> note.replace('\n', ' ') to Vfd.Amber
+        pick != null -> "$slot WILL CALL ${pick.name.uppercase()} THROUGH THE PHONE. TAP SAVE." to Vfd.Teal
+        else -> "TAP A CONTACT FROM THE PHONE PAIRED OVER BLUETOOTH." to Vfd.Teal.copy(alpha = 0.75f)
     }
 
     Box(
@@ -152,7 +163,7 @@ fun FavoriteEditor(
                     .height(44.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                BasicText("WHATSAPP CONTACTS ON THIS UNIT", Modifier.weight(1f), style = glow(Vfd.Amber, 18.sp, 3.sp, blur = 0f))
+                BasicText(if (list.isEmpty()) "NO CONTACTS: TYPE A NAME AND NUMBER" else "PHONE CONTACTS (BLUETOOTH)", Modifier.weight(1f), style = glow(Vfd.Amber, 18.sp, 3.sp, blur = 0f))
                 PageKey(VfdIcons.ChevronLeft, "previous contacts", enabled = page > 0) { page-- }
                 BasicText(
                     "${page + 1}/$pages",
@@ -171,14 +182,25 @@ fun FavoriteEditor(
                     Column(
                         Modifier
                             .fillMaxSize()
-                            .border(1.dp, Vfd.Teal.copy(alpha = 0.25f), RoundedCornerShape(10.dp)),
+                            .border(1.dp, Vfd.Teal.copy(alpha = 0.25f), RoundedCornerShape(10.dp))
+                            .padding(20.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(18.dp, Alignment.CenterVertically),
                     ) {
-                        BasicText(
-                            if (contacts == null) "LOOKING…" else "NO WHATSAPP CONTACTS TO SHOW",
-                            style = glow(Vfd.Teal.copy(alpha = 0.75f), 20.sp, 3.sp, blur = 0f),
-                        )
+                        // No contacts shared by the phone: type the key's name and number.
+                        Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Box(Modifier.weight(1f)) {
+                                Field("NAME", name, { name = it.uppercase().take(NAME_MAX); error = null }, KeyboardType.Text, KeyboardCapitalization.Characters)
+                            }
+                            Box(Modifier.weight(1.3f)) {
+                                Field("PHONE NUMBER", number, { number = it; error = null }, KeyboardType.Phone, KeyboardCapitalization.None)
+                            }
+                            VfdButton(Modifier.size(128.dp, 64.dp), border = Vfd.Amber.copy(alpha = 0.7f), onClickLabel = "paste number", onClick = {
+                                clipboard.getText()?.text?.trim()?.takeIf { it.isNotEmpty() }?.let { number = it; error = null }
+                            }) {
+                                BasicText("PASTE", style = glow(Vfd.Amber, 20.sp, 3.sp, blur = 4f))
+                            }
+                        }
                         if (note?.startsWith("ALLOW") == true) {
                             VfdButton(Modifier.size(320.dp, 64.dp), border = Vfd.Amber, fill = Vfd.Amber.copy(alpha = 0.08f), onClickLabel = "allow contacts access", onClick = onAllowContacts) {
                                 BasicText("ALLOW CONTACTS", style = glow(Vfd.Amber, 20.sp, 3.sp, blur = 4f))
@@ -228,7 +250,7 @@ fun FavoriteEditor(
                     BasicText("CANCEL", style = glow(Vfd.Teal, 20.sp, 3.sp, blur = 4f))
                 }
                 BasicText(
-                    "NEW CONTACT? ADD IT IN THE UNIT'S CONTACTS APP. WHATSAPP LISTS IT HERE.",
+                    "CONTACTS COME FROM YOUR PHONE. NEW ONES APPEAR AFTER THE NEXT BLUETOOTH SYNC.",
                     Modifier.weight(1f),
                     style = glow(Vfd.Teal.copy(alpha = 0.75f), 16.sp, 1.sp, blur = 0f).copy(textAlign = TextAlign.End, lineHeight = 20.sp),
                     maxLines = 2,
@@ -254,7 +276,7 @@ private fun PageKey(icon: androidx.compose.ui.graphics.vector.ImageVector, label
 }
 
 @Composable
-private fun ContactKey(c: WhatsAppContact, onKey: String?, selected: Boolean, onClick: () -> Unit) {
+private fun ContactKey(c: PhoneContact, onKey: String?, selected: Boolean, onClick: () -> Unit) {
     VfdButton(
         Modifier.fillMaxSize(),
         border = if (selected) Vfd.Teal else Vfd.Teal.copy(alpha = 0.45f),

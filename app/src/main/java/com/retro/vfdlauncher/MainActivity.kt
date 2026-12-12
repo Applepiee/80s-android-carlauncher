@@ -72,20 +72,26 @@ class MainActivity : ComponentActivity() {
         }
 
     /**
-     * PHONE: ask for contacts access the first time it opens. It finds the WhatsApp contacts saved
-     * on the unit, which is how a favourite key starts a WhatsApp voice call.
+     * PHONE: ask the first time it opens for what the Bluetooth sync shares with Android: contacts,
+     * the call log (recent calls) and placing calls.
      */
-    private val contactsPermission =
-        registerForActivityResult(ActivityResultContracts.RequestPermission()) { vm.loadContacts() }
+    private val phonePermissions =
+        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { vm.loadPhone() }
 
-    private fun askContacts(force: Boolean) {
-        val p = Manifest.permission.READ_CONTACTS
-        if (checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED) return
+    private val phonePerms = arrayOf(
+        Manifest.permission.READ_CONTACTS,
+        Manifest.permission.READ_CALL_LOG,
+        Manifest.permission.CALL_PHONE,
+    )
+
+    private fun askPhone(force: Boolean) {
+        val missing = phonePerms.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+        if (missing.isEmpty()) return
         val prefs = getSharedPreferences("home", MODE_PRIVATE)
         when {
-            !prefs.getBoolean("contactsAsked", false) || shouldShowRequestPermissionRationale(p) -> {
-                prefs.edit().putBoolean("contactsAsked", true).apply()
-                contactsPermission.launch(p)
+            !prefs.getBoolean("btPhoneAsked", false) || missing.any { shouldShowRequestPermissionRationale(it) } -> {
+                prefs.edit().putBoolean("btPhoneAsked", true).apply()
+                phonePermissions.launch(missing.toTypedArray())
             }
             // Refused for good: Android's app page.
             force -> safeStart(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
@@ -94,19 +100,19 @@ class MainActivity : ComponentActivity() {
 
     private fun openPhone() {
         vm.togglePhone()
-        if (vm.phoneOpen.value) askContacts(force = false)
+        if (vm.phoneOpen.value) askPhone(force = false)
     }
 
-    /** Favourite key: WhatsApp voice call; without WhatsApp, the calling app the PHONE key is set to. */
-    private suspend fun callFavorite(f: com.retro.vfdlauncher.data.phone.Favorite) {
-        val intent = vm.phoneRepo.callIntent(f)
-        if (intent == null || !safeStart(intent)) launchSlot(Slot.PHONE)
+    /** Call [number] over the phone paired by Bluetooth; else open the phone app. */
+    private suspend fun dial(number: String) {
+        val intent = vm.phoneRepo.callIntent(number)
+        if (intent == null || !safeStart(intent)) openCallingApp()
     }
 
-    /** OPEN WHATSAPP: the app picked with a long press on PHONE, else WhatsApp itself. */
+    /** KEYPAD & CONTACTS / OPEN PHONE: the app picked with a long press on PHONE, else the Bluetooth phone app. */
     private suspend fun openCallingApp() {
         if (vm.appRepo.assigned(Slot.PHONE) == null) {
-            vm.phoneRepo.openWhatsAppIntent()?.let { if (launchApp(it, crt = false)) return }
+            vm.phoneRepo.openPhoneIntent()?.let { if (launchApp(it, crt = false)) return }
         }
         launchSlot(Slot.PHONE)
     }
@@ -177,7 +183,9 @@ class MainActivity : ComponentActivity() {
             val phoneOpen by vm.phoneOpen.collectAsStateWithLifecycle()
             val netUi by vm.netUi.collectAsStateWithLifecycle()
             val call by vm.call.collectAsStateWithLifecycle()
-            val waContacts by vm.whatsAppContacts.collectAsStateWithLifecycle()
+            val recents by vm.recents.collectAsStateWithLifecycle()
+            val recentsNote by vm.recentsNote.collectAsStateWithLifecycle()
+            val phoneContacts by vm.contacts.collectAsStateWithLifecycle()
             val contactsNote by vm.contactsNote.collectAsStateWithLifecycle()
             val favoriteContacts by vm.favoriteContacts.collectAsStateWithLifecycle()
             val favoriteEditor by vm.favoriteEditor.collectAsStateWithLifecycle()
@@ -240,7 +248,8 @@ class MainActivity : ComponentActivity() {
                     onPickStation = vm::pickStation,
                 ),
                 onPhoneLongPress = { vm.openPicker(Slot.PHONE) },
-                onFavorite = { i -> favoriteContacts.getOrNull(i)?.let { f -> scope.launch { callFavorite(f) } } },
+                onDial = { number -> scope.launch { dial(number) } },
+                onFavorite = { i -> favoriteContacts.getOrNull(i)?.let { f -> scope.launch { dial(f.number) } } },
                 onFavoriteEdit = vm::editFavorite,
                 onAnswer = { callButton(call?.answer) },
                 onHangUp = { callButton(call?.hangUp) },
@@ -259,6 +268,10 @@ class MainActivity : ComponentActivity() {
                         phoneOpen = phoneOpen,
                         net = netUi,
                         call = call,
+                        recents = recents,
+                        recentsNote = recentsNote,
+                        contacts = phoneContacts,
+                        contactsNote = contactsNote,
                         favorites = favoriteContacts,
                     ),
                     actions,
@@ -300,9 +313,9 @@ class MainActivity : ComponentActivity() {
                                     index = i,
                                     current = favoriteContacts.getOrNull(i),
                                     favorites = favoriteContacts,
-                                    contacts = waContacts,
+                                    contacts = phoneContacts,
                                     note = contactsNote,
-                                    onAllowContacts = { askContacts(force = true) },
+                                    onAllowContacts = { askPhone(force = true) },
                                     onSave = { vm.saveFavorite(i, it) },
                                     onClear = { vm.saveFavorite(i, null) },
                                     onDismiss = vm::closeFavoriteEditor,

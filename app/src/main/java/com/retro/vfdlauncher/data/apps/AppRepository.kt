@@ -116,8 +116,8 @@ class AppRepository(private val context: Context) {
             Slot.MUSIC -> listOf("com.google.android.apps.youtube.music", "yt music", "spotify", "music", "deezer", "tidal")
             Slot.CAMERA -> listOf("avm", "dvr", "reverse", "backcar", "rearview", "camera")
             Slot.SETTINGS -> return null // handled by the system Settings intent
-            // The unit only has a data SIM: calls go through WhatsApp.
-            Slot.PHONE -> listOf("com.whatsapp", "whatsapp", "btphone", "bluetooth phone", "bt phone", "bluetooth", "dialer", "phone", "telefoon")
+            // Calls go through the phone paired over Bluetooth: the unit's own Bluetooth phone app first.
+            Slot.PHONE -> listOf("com.nwd.android.phone", "btphone", "bluetooth phone", "bt phone", "bluetooth", "dialer", "phone", "telefoon")
         }
         val entries = allEntries(includeHidden = slot == Slot.ANDROID_AUTO || slot == Slot.CAMERA || slot == Slot.RADIO || slot == Slot.PHONE)
         fun score(e: AppEntry): Int {
